@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>World Overview</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
+<style>
+:root {
+	--sea: #0f2742;
+	--panel: rgba(250, 247, 240, 0.94);
+	--panel-edge: rgba(40, 52, 64, 0.18);
+	--ink: #1f2a33;
+	--muted: #5d6b76;
+	--accent: #1d6fa5;
+	--accent-ink: #ffffff;
+	--grid: rgba(255, 255, 255, 0.55);
+	--grid-shadow: rgba(10, 25, 40, 0.35);
+	--field: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) {
+		--panel: rgba(22, 31, 40, 0.92);
+		--panel-edge: rgba(255, 255, 255, 0.12);
+		--ink: #e6edf2;
+		--muted: #9fb0bc;
+		--accent: #4aa3dc;
+		--accent-ink: #0b1620;
+		--field: #0f1a23;
+	}
+}
+:root[data-theme="dark"] {
+	--panel: rgba(22, 31, 40, 0.92);
+	--panel-edge: rgba(255, 255, 255, 0.12);
+	--ink: #e6edf2;
+	--muted: #9fb0bc;
+	--accent: #4aa3dc;
+	--accent-ink: #0b1620;
+	--field: #0f1a23;
+}
+html, body { margin: 0; height: 100%; background: var(--sea); color: var(--ink);
+	font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+#map { position: absolute; inset: 0; background: var(--sea); }
+.panel { background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 10px;
+	box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25); color: var(--ink); backdrop-filter: blur(4px); }
+.leaflet-container { font: inherit; }
+#card { padding: 12px 14px; width: 264px; max-width: calc(100vw - 32px); box-sizing: border-box; }
+#card h1 { font-size: 16px; margin: 0 0 2px; letter-spacing: 0.01em; }
+#card p { margin: 0 0 10px; color: var(--muted); font-size: 12px; }
+#goto { display: flex; gap: 6px; }
+#goto input { width: 0; flex: 1; padding: 6px 8px; border: 1px solid var(--panel-edge); border-radius: 6px;
+	background: var(--field); color: var(--ink); font: inherit; }
+button, .button { padding: 6px 10px; border: 0; border-radius: 6px; background: var(--accent); color: var(--accent-ink);
+	font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-block; }
+button.quiet { background: transparent; color: var(--accent); border: 1px solid var(--panel-edge); font-weight: 500; }
+#actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+#readout { padding: 6px 10px; font-variant-numeric: tabular-nums; font-size: 13px; min-width: 150px; }
+#readout .ll { color: var(--muted); font-size: 12px; }
+#scale { padding: 6px 10px 8px; font-size: 12px; }
+#scale .bar { height: 6px; border: 2px solid var(--ink); border-top: 0; margin-top: 3px; }
+#legend { padding: 8px 10px; font-size: 12px; display: grid; grid-template-columns: auto auto; gap: 3px 12px; }
+#legend .row { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+#legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid rgba(0, 0, 0, 0.15); }
+#legend .depth { grid-column: 1 / -1; }
+#legend .depth i { width: 72px; background: linear-gradient(90deg, #b4dceb, #5b9bcb, #22548c, #15345f); }
+#legend-toggle { display: none; }
+.label { position: absolute; color: #fff; font-size: 11px; text-shadow: 0 0 3px var(--grid-shadow), 0 0 2px #000;
+	pointer-events: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#labels { position: absolute; inset: 0; pointer-events: none; z-index: 450; overflow: hidden; }
+.spawn-tip { background: var(--panel); color: var(--ink); border: 1px solid var(--panel-edge); font-weight: 600; }
+.leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--panel); color: var(--ink); }
+.leaflet-popup-content { margin: 10px 12px; }
+.popup .coords { font-weight: 600; font-variant-numeric: tabular-nums; }
+.popup .ll { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+@media (max-width: 640px) {
+	#card { width: calc(100vw - 80px); }
+	#card p { display: none; }
+	#legend { display: none; }
+	#legend.open { display: grid; }
+	#legend-toggle { display: inline-block; }
+}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="labels"></div>
+<script>
+"use strict";
+const META = {"minX":-40080,"maxX":40079,"minZ":-20039,"maxZ":20039,"wrap":true,"blocksPerPixel":8,"minZoom":-8,"nativeZoom":-3,"levels":[[-1,0,-1,0],[-2,1,-1,0],[-3,2,-2,1],[-6,5,-3,2],[-11,10,-5,4],[-22,21,-10,9]],"spawn":[-44,82,-11484],"seaLevel":63,"bluemapUrl":"","bluemapMap":"earth","blocksPerDegree":222.64,"rendered":"2026-11-29","stamp":1795956136};
+
+if (!location.pathname.endsWith("/") && !location.pathname.endsWith(".html"))
+{
+	location.replace(location.pathname + "/" + location.search + location.hash);
+}
+
+const TILE = 256;
+const level = z => z - META.minZoom;
+const tileBlocks = z => TILE / Math.pow(2, z);
+const ll = (x, z) => L.latLng(-z, x);
+const base = META.levels[META.levels.length - 1];
+const baseBlocks = tileBlocks(META.nativeZoom);
+const coverage = L.latLngBounds(ll(base[0] * baseBlocks, (base[3] + 1) * baseBlocks), ll((base[1] + 1) * baseBlocks, base[2] * baseBlocks));
+const world = L.latLngBounds(ll(META.minX, META.maxZ + 1), ll(META.maxX + 1, META.minZ));
+const width = META.maxX - META.minX + 1;
+const EMPTY = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+const map = L.map("map", {
+	crs: L.CRS.Simple,
+	minZoom: META.minZoom - 1,
+	maxZoom: META.nativeZoom + 4,
+	zoomSnap: 0.5,
+	zoomDelta: 0.5,
+	wheelPxPerZoomLevel: 90,
+	maxBounds: coverage.pad(0.15),
+	maxBoundsViscosity: 0.7,
+	attributionControl: false,
+	zoomControl: false,
+});
+L.control.zoom({ position: "topright" }).addTo(map);
+
+const Tiles = L.TileLayer.extend({
+	getTileUrl(c)
+	{
+		const lv = level(c.z);
+		const r = META.levels[lv];
+		if (!r || c.x < r[0] || c.x > r[1] || c.y < r[2] || c.y > r[3])
+		{
+			return EMPTY;
+		}
+		return "tiles/" + lv + "/" + c.x + "/" + c.y + ".png?v=" + META.stamp;
+	},
+});
+// Leaflet layers default to minZoom 0; this map lives at negative zooms (a pixel is many blocks)
+new Tiles("", { tileSize: TILE, minZoom: -30, maxZoom: 30, minNativeZoom: META.minZoom, maxNativeZoom: META.nativeZoom, noWrap: true, bounds: coverage,
+	errorTileUrl: EMPTY, keepBuffer: 3 }).addTo(map);
+
+// the copy of the far side drawn past each seam, dimmed so the real edge is clear
+if (META.wrap)
+{
+	const north = META.minZ;
+	const south = META.maxZ + 1;
+	const veil = { stroke: false, fillColor: "#0b1d33", fillOpacity: 0.35, interactive: false };
+	L.rectangle(L.latLngBounds(ll(coverage.getWest(), south), ll(META.minX, north)), veil).addTo(map);
+	L.rectangle(L.latLngBounds(ll(META.maxX + 1, south), ll(coverage.getEast(), north)), veil).addTo(map);
+	const seam = { color: "#ffffff", weight: 1.5, opacity: 0.7, dashArray: "6 6", interactive: false };
+	L.polyline([ll(META.minX, north), ll(META.minX, south)], seam).addTo(map);
+	L.polyline([ll(META.maxX + 1, north), ll(META.maxX + 1, south)], seam).addTo(map);
+}
+
+// the grid: lines every round number of blocks, about 120 px apart, labelled along the bottom and right edges
+function gridStep(zoom)
+{
+	const blocks = 120 / Math.pow(2, zoom);
+	const p = Math.pow(10, Math.floor(Math.log10(blocks)));
+	for (const m of [1, 2, 5, 10])
+	{
+		if (m * p >= blocks)
+		{
+			return m * p;
+		}
+	}
+	return 10 * p;
+}
+let gridOn = true;
+
+const labels = document.getElementById("labels");
+const lines = document.createElement("canvas");
+function drawLabels()
+{
+	labels.textContent = "";
+	if (!gridOn)
+	{
+		return;
+	}
+	// grid lines on one canvas over the map, redrawn with every move (no tile seams between zoom levels)
+	const size = map.getSize();
+	const ratio = window.devicePixelRatio || 1;
+	lines.width = size.x * ratio;
+	lines.height = size.y * ratio;
+	lines.style.width = size.x + "px";
+	lines.style.height = size.y + "px";
+	labels.appendChild(lines);
+	const ctx = lines.getContext("2d");
+	ctx.scale(ratio, ratio);
+	ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--grid");
+	ctx.globalAlpha = 0.6;
+	ctx.lineWidth = 1;
+	const step = gridStep(Math.round(map.getZoom()));
+	const b = map.getBounds();
+	const inside = coverage;
+	const top = Math.max(0, map.latLngToContainerPoint(L.latLng(inside.getNorth(), 0)).y);
+	const bottom = Math.min(size.y, map.latLngToContainerPoint(L.latLng(inside.getSouth(), 0)).y);
+	const left = Math.max(0, map.latLngToContainerPoint(L.latLng(0, inside.getWest())).x);
+	const right = Math.min(size.x, map.latLngToContainerPoint(L.latLng(0, inside.getEast())).x);
+	ctx.beginPath();
+	const west = Math.max(b.getWest(), inside.getWest());
+	const east = Math.min(b.getEast(), inside.getEast());
+	const north = Math.max(-b.getNorth(), -inside.getNorth());
+	const south = Math.min(-b.getSouth(), -inside.getSouth());
+	for (let x = Math.ceil(west / step) * step; x < east; x += step)
+	{
+		const p = Math.round(map.latLngToContainerPoint(ll(x, 0)).x) + 0.5;
+		ctx.moveTo(p, top);
+		ctx.lineTo(p, bottom);
+	}
+	for (let z = Math.ceil(north / step) * step; z < south; z += step)
+	{
+		const p = Math.round(map.latLngToContainerPoint(ll(0, z)).y) + 0.5;
+		ctx.moveTo(left, p);
+		ctx.lineTo(right, p);
+	}
+	ctx.stroke();
+	const fmt = v => (v + 0).toLocaleString("en-US");
+	for (let x = Math.ceil(west / step) * step; x < east; x += step)
+	{
+		const p = map.latLngToContainerPoint(ll(x, 0));
+		const el = document.createElement("div");
+		el.className = "label";
+		el.style.left = (p.x + 3) + "px";
+		el.style.bottom = "4px";
+		el.textContent = "x " + fmt(x);
+		labels.appendChild(el);
+	}
+	for (let z = Math.ceil(north / step) * step; z < south; z += step)
+	{
+		const p = map.latLngToContainerPoint(ll(0, z));
+		const el = document.createElement("div");
+		el.className = "label";
+		el.style.right = "6px";
+		el.style.top = (p.y + 2) + "px";
+		el.textContent = "z " + fmt(z);
+		labels.appendChild(el);
+	}
+}
+map.on("move zoom resize", drawLabels);
+
+// spawn
+const spawn = ll(META.spawn[0], META.spawn[2]);
+L.circleMarker(spawn, { radius: 6, color: "#ffffff", weight: 2, fillColor: "#d9452b", fillOpacity: 1 })
+	.bindTooltip("Spawn", { permanent: true, direction: "right", offset: [8, 0], className: "spawn-tip" })
+	.addTo(map);
+
+// coordinates and BlueMap
+const fmtInt = v => Math.round(v).toLocaleString("en-US");
+function latLon(x, z)
+{
+	if (!META.blocksPerDegree)
+	{
+		return "";
+	}
+	const lat = -(z + 0.5) / META.blocksPerDegree;
+	const lon = (x + 0.5) / META.blocksPerDegree;
+	return Math.abs(lat).toFixed(2) + "°" + (lat >= 0 ? "N" : "S") + "  " + Math.abs(lon).toFixed(2) + "°" + (lon >= 0 ? "E" : "W");
+}
+function fold(x)
+{
+	return META.wrap ? META.minX + (((x - META.minX) % width) + width) % width : x;
+}
+function bluemapLink(x, z)
+{
+	const view = map.getBounds();
+	const tall = Math.round(Math.min(100000, Math.max(80, (view.getNorth() - view.getSouth()) * 0.8)));
+	return META.bluemapUrl + "#" + META.bluemapMap + ":" + x + ":" + META.seaLevel + ":" + z + ":" + tall + ":0:0:0:1:flat";
+}
+function blockAt(latlng)
+{
+	return { x: fold(Math.floor(latlng.lng)), z: Math.floor(-latlng.lat) };
+}
+
+const readout = L.control({ position: "bottomleft" });
+readout.onAdd = () => {
+	const div = L.DomUtil.create("div", "panel");
+	div.id = "readout";
+	div.innerHTML = "<div class='xz'>Move over the map</div><div class='ll'></div>";
+	return div;
+};
+readout.addTo(map);
+const readXZ = document.querySelector("#readout .xz");
+const readLL = document.querySelector("#readout .ll");
+map.on("mousemove", e => {
+	const b = blockAt(e.latlng);
+	readXZ.textContent = "x " + fmtInt(b.x) + "   z " + fmtInt(b.z);
+	readLL.textContent = latLon(b.x, b.z);
+});
+
+map.on("click", e => {
+	const b = blockAt(e.latlng);
+	const div = document.createElement("div");
+	div.className = "popup";
+	div.innerHTML = "<div class='coords'></div><div class='ll'></div>";
+	div.querySelector(".coords").textContent = "x " + fmtInt(b.x) + "   z " + fmtInt(b.z);
+	div.querySelector(".ll").textContent = latLon(b.x, b.z);
+	if (META.bluemapUrl)
+	{
+		const a = document.createElement("a");
+		a.className = "button";
+		a.href = bluemapLink(b.x, b.z);
+		a.target = "_blank";
+		a.rel = "noopener";
+		a.textContent = "Open in BlueMap";
+		div.appendChild(a);
+	}
+	L.popup({ closeButton: true }).setLatLng(e.latlng).setContent(div).openOn(map);
+});
+
+// the card: title, go to, actions
+const card = L.control({ position: "topleft" });
+card.onAdd = () => {
+	const div = L.DomUtil.create("div", "panel");
+	div.id = "card";
+	div.innerHTML = "<h1>World overview</h1>"
+		+ "<p>The whole overworld as the generator makes it, explored or not. Drawn " + META.rendered + " at "
+		+ META.blocksPerPixel + " blocks per pixel. Click anywhere for its coordinates.</p>"
+		+ "<form id='goto'><input name='xz' placeholder='Go to x z' autocomplete='off' aria-label='Go to x z'><button>Go</button></form>"
+		+ "<div id='actions'><button type='button' class='quiet' id='to-spawn'>Spawn</button>"
+		+ "<button type='button' class='quiet' id='grid-toggle'>Grid on</button>"
+		+ "<button type='button' class='quiet' id='legend-toggle'>Legend</button>"
+		+ (META.bluemapUrl ? "<a class='button' id='to-bluemap' target='_blank' rel='noopener' href='#'>Open in BlueMap</a>" : "")
+		+ "</div>";
+	L.DomEvent.disableClickPropagation(div);
+	L.DomEvent.disableScrollPropagation(div);
+	return div;
+};
+card.addTo(map);
+
+document.getElementById("goto").addEventListener("submit", e => {
+	e.preventDefault();
+	const parts = e.target.xz.value.trim().split(/[\s,;]+/).map(Number);
+	if (parts.length < 2 || parts.some(v => !Number.isFinite(v)))
+	{
+		e.target.xz.select();
+		return;
+	}
+	const x = parts[0];
+	const z = parts.length >= 3 ? parts[2] : parts[1];
+	map.setView(ll(fold(x) + 0.5, z + 0.5), Math.max(map.getZoom(), META.nativeZoom));
+	L.popup().setLatLng(ll(fold(x) + 0.5, z + 0.5)).setContent("x " + fmtInt(x) + "   z " + fmtInt(z)).openOn(map);
+});
+document.getElementById("to-spawn").addEventListener("click", () => map.setView(spawn, Math.max(map.getZoom(), META.nativeZoom)));
+document.getElementById("grid-toggle").addEventListener("click", e => {
+	gridOn = !gridOn;
+	e.target.textContent = gridOn ? "Grid on" : "Grid off";
+	drawLabels();
+});
+document.getElementById("legend-toggle").addEventListener("click", () => document.getElementById("legend").classList.toggle("open"));
+const toBluemap = document.getElementById("to-bluemap");
+if (toBluemap)
+{
+	toBluemap.addEventListener("click", () => {
+		const c = map.getCenter();
+		toBluemap.href = bluemapLink(fold(Math.floor(c.lng)), Math.floor(-c.lat));
+	});
+}
+
+// scale bar
+const scale = L.control({ position: "bottomright" });
+scale.onAdd = () => {
+	const div = L.DomUtil.create("div", "panel");
+	div.id = "scale";
+	div.innerHTML = "<span></span><div class='bar'></div>";
+	return div;
+};
+scale.addTo(map);
+function drawScale()
+{
+	const perBlock = Math.pow(2, map.getZoom());
+	const target = 110 / perBlock;
+	const p = Math.pow(10, Math.floor(Math.log10(target)));
+	let blocks = p;
+	for (const m of [1, 2, 5])
+	{
+		if (m * p <= target)
+		{
+			blocks = m * p;
+		}
+	}
+	const el = document.getElementById("scale");
+	el.querySelector(".bar").style.width = Math.round(blocks * perBlock) + "px";
+	const km = META.blocksPerDegree ? "  (" + (blocks * 40075 / (360 * META.blocksPerDegree)).toLocaleString("en-US", { maximumFractionDigits: 1 }) + " km)" : "";
+	el.querySelector("span").textContent = blocks.toLocaleString("en-US") + " blocks" + km;
+}
+map.on("zoomend", drawScale);
+
+// legend (same colours as the renderer)
+const legend = L.control({ position: "bottomright" });
+legend.onAdd = () => {
+	const div = L.DomUtil.create("div", "panel");
+	div.id = "legend";
+	const rows = [["Forest", "#6a9555"], ["Jungle", "#3e8344"], ["Taiga", "#55785a"], ["Plains", "#a5c27a"], ["Savanna", "#c2ba72"],
+		["Desert", "#e4d3a0"], ["Badlands", "#c6845a"], ["Swamp", "#5f7a55"], ["Snow", "#eef1f2"], ["Ice", "#e4f1f6"],
+		["Mountains", "#9c9480"], ["Beach", "#e8dcb0"], ["Mushroom", "#ae93b4"], ["River", "#6fa8d0"]];
+	div.innerHTML = rows.map(r => "<div class='row'><i style='background:" + r[1] + "'></i>" + r[0] + "</div>").join("")
+		+ "<div class='row depth'><i></i>Water, shallow to deep</div>";
+	return div;
+};
+legend.addTo(map);
+
+// view from the address (#x,z,zoom), else the whole world
+function fromHash()
+{
+	const m = location.hash.match(/^#(-?\d+),(-?\d+)(?:,(-?[\d.]+))?$/);
+	if (m)
+	{
+		map.setView(ll(+m[1], +m[2]), m[3] !== undefined ? +m[3] : META.nativeZoom);
+		return true;
+	}
+	return false;
+}
+if (!fromHash())
+{
+	// the pane may still be 0 px tall while the page lays out; fit from the window size then
+	const size = map.getSize();
+	const w = size.x > 0 ? size.x : window.innerWidth;
+	const h = size.y > 0 ? size.y : window.innerHeight;
+	const fit = Math.log2(Math.min(w / (world.getEast() - world.getWest()), h / (world.getNorth() - world.getSouth())));
+	map.setView(world.getCenter(), Math.max(map.getMinZoom(), Math.floor(fit * 2) / 2), { animate: false });
+}
+map.on("moveend", () => {
+	const c = map.getCenter();
+	history.replaceState(null, "", "#" + Math.round(c.lng) + "," + Math.round(-c.lat) + "," + map.getZoom());
+});
+window.addEventListener("hashchange", fromHash);
+drawScale();
+drawLabels();
+</script>
+</body>
+</html>
